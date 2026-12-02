@@ -14,6 +14,10 @@ export const comboOf = (a: Pick<Alert, 'ladder' | 'mode'>) => `${a.ladder ? 'lad
 
 export interface PriceValue { combo: string; name: string; value: number }
 
+export interface QueryStats {
+  daily: { stat_date: string; query_count: number; user_count: number }[];
+  top: { query_text: string; query_count: number }[];
+}
 export interface LineContact { id: string; type: 'user' | 'group' | 'room'; name: string | null; seen_at: string }
 
 export interface ItemRef { id: number; name: string; slug: string }
@@ -88,6 +92,15 @@ export class AlertsService implements OnModuleInit {
         name    TEXT,
         seen_at TEXT NOT NULL
       );
+      -- each command d2r-linebot answered, to see daily usage and popular lookups in d2r-admin
+      CREATE TABLE IF NOT EXISTS linebot_queries (
+        id           INTEGER PRIMARY KEY,
+        source_id    TEXT NOT NULL,
+        query_text   TEXT NOT NULL,
+        created_time TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_time TEXT NOT NULL DEFAULT (datetime('now')),
+        version      INTEGER NOT NULL DEFAULT 0
+      );
     `);
     if (!(this.db.prepare('PRAGMA table_info(price_alerts)').all() as { name: string }[]).some((c) => c.name === 'recipients')) {
       this.db.exec("ALTER TABLE price_alerts ADD COLUMN recipients TEXT NOT NULL DEFAULT '[]'");
@@ -127,6 +140,21 @@ export class AlertsService implements OnModuleInit {
     this.db.prepare(`INSERT INTO line_contacts (id, type, name, seen_at) VALUES (?, ?, ?, datetime('now'))
       ON CONFLICT (id) DO UPDATE SET type = excluded.type, name = COALESCE(excluded.name, name), seen_at = excluded.seen_at`)
       .run(c.id, c.type, c.name);
+  }
+
+  saveQuery(sourceId: string, text: string) {
+    this.db.prepare('INSERT INTO linebot_queries (source_id, query_text) VALUES (?, ?)').run(sourceId, text);
+  }
+
+  // Last 30 days, dates in Taiwan time; user_count counts distinct LINE users (or groups when the user id is hidden)
+  queryStats(): QueryStats {
+    const since = "created_time >= datetime('now', '-30 days')";
+    return {
+      daily: this.db.prepare(`SELECT date(created_time, '+8 hours') AS stat_date, COUNT(*) AS query_count,
+        COUNT(DISTINCT source_id) AS user_count FROM linebot_queries WHERE ${since} GROUP BY stat_date ORDER BY stat_date DESC`).all() as any,
+      top: this.db.prepare(`SELECT lower(query_text) AS query_text, COUNT(*) AS query_count FROM linebot_queries
+        WHERE ${since} GROUP BY lower(query_text) ORDER BY query_count DESC LIMIT 20`).all() as any,
+    };
   }
 
   list(): Alert[] {

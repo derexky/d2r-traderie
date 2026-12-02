@@ -52,6 +52,21 @@ export class AlertsController {
     return { message: 'check started' };
   }
 
+  @Get('queries')
+  queryStats() {
+    return this.svc.queryStats();
+  }
+
+  // Called by d2r-linebot for each command it answers; body { source_id, text }
+  @Post('queries')
+  saveQuery(@Body() body?: Record<string, unknown>) {
+    const { source_id, text } = body ?? {};
+    if (typeof source_id !== 'string' || channelOf(source_id) !== 'line') throw new BadRequestException('source_id must be a LINE id (U/C/R + 32 hex)');
+    if (typeof text !== 'string' || !text.trim() || text.length > 200) throw new BadRequestException('text must be 1-200 characters');
+    this.svc.saveQuery(source_id, text.trim());
+    return { ok: true };
+  }
+
   @Get('contacts')
   listContacts() {
     return this.svc.listContacts();
