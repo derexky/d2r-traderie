@@ -1,7 +1,7 @@
 // Run after a build: npm test
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Alert, RawListing, alertQuery, byRecipient, channelOf, listingValue, matchAlert, propCatalog, summarizeProps } from './match.js';
+import { Alert, RawListing, alertQuery, byRecipient, channelOf, listingValue, looksConcatenated, matchAlert, propCatalog, statCap, summarizeProps } from './match.js';
 
 const listing = (prices: RawListing['prices'], props: [string, unknown][] = []): RawListing => ({
   id: 1,
@@ -72,6 +72,7 @@ test('matchAlert', () => {
   assert.equal(matchAlert(alert, listing(vex, ok), values), 0.5);
   assert.equal(matchAlert(alert, listing([{ name: 'Vex Rune', quantity: 3 }], ok), values), null, 'too expensive');
   assert.equal(matchAlert(alert, listing(vex, [[FCR, 30], [BASE, 'Monarch'], ['Ethereal', false]]), values), null, 'below min');
+  assert.equal(matchAlert(alert, listing(vex, [[FCR, 2535], [BASE, 'Monarch'], ['Ethereal', false]]), values), null, 'rolls 25/35 in one field');
   assert.equal(matchAlert(alert, listing(vex, [[BASE, 'Monarch'], ['Ethereal', false]]), values), null, 'number missing');
   assert.equal(matchAlert(alert, listing(vex, [[FCR, 35], [BASE, 'Aegis'], ['Ethereal', false]]), values), null, 'other base');
   assert.equal(matchAlert(alert, listing(vex, [[FCR, 35], [BASE, 'Monarch'], ['Ethereal', true]]), values), null, 'ethereal');
@@ -117,4 +118,27 @@ test('propCatalog: schema with stats, used ones first, combo props dropped', () 
     { id: 1197, name: BASE, type: 'string', options: ['Monarch', 'Aegis'] },
     { id: 400, name: 'Mana', type: 'number' },
   ]);
+});
+
+test('looksConcatenated: several rolls typed into one field', () => {
+  for (const [n, min] of [[232425, 35], [3540, 35], [2535, 35], [555, 5]]) assert.ok(looksConcatenated(n, min), String(n));
+  // real rolls: under 10x min, zero chunks, spread too wide, descending
+  for (const [n, min] of [[45, 35], [350, 35], [1500, 100], [1020, 100], [4035, 35], [2324, 300]]) {
+    assert.ok(!looksConcatenated(n, min), String(n));
+  }
+});
+
+test('statCap: legit ceiling from affixes, so several rolls typed together never match', () => {
+  const LIFE = '+{{value}} to Life';
+  assert.equal(statCap('Grand Charm', LIFE), 45);
+  assert.equal(statCap('Grand Charm', '+{{value}} to Combat Skills (Paladin Only)'), 1);
+  assert.equal(statCap('Spirit', FCR), undefined, 'not an affix-only item');
+  assert.equal(statCap('Grand Charm', 'Required Level {{value}}'), undefined, 'unmapped');
+
+  const gc: Alert = { ...alert, item: 'Grand Charm', conditions: [{ id: 418, name: LIFE, type: 'number', min: 35 }] };
+  const vex = [{ name: 'Vex Rune', quantity: 1 }];
+  assert.equal(matchAlert(gc, listing(vex, [[LIFE, 45]]), values), 0.5);
+  assert.equal(matchAlert(gc, listing(vex, [[LIFE, 232425]]), values), null, '23/24/25 typed together');
+  assert.equal(matchAlert(gc, listing(vex, [[LIFE, 46]]), values), null, 'above any roll');
+  assert.ok(decodeURIComponent(alertQuery(gc)).includes('prop_418Min=35&prop_418Max=45'));
 });

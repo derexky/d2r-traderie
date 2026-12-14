@@ -1,3 +1,5 @@
+import { STAT_CAPS } from './stat-caps';
+
 export type PropType = 'number' | 'string' | 'bool';
 export type PropValue = number | boolean | string;
 
@@ -57,9 +59,52 @@ export interface RawListing {
   properties?: { name?: string; property?: string; string?: string | null; number?: number | null; bool?: boolean | null }[];
 }
 
+// Traderie property → the game property codes (d2r-service affixes) whose rolls make it up; all resistances also
+// count toward each single one in case Traderie folds them together. Class skill tabs are matched by name below
+const PROP_CODES: Record<string, string[]> = {
+  '+{{value}} to Life': ['hp'],
+  '+{{value}} to Mana': ['mana'],
+  '+{{value}} to Mana after each Kill': ['mana-kill'],
+  '+{{value}} to Strength': ['str'],
+  '+{{value}} to Dexterity': ['dex'],
+  '+{{value}} to Energy': ['enr'],
+  '+{{value}} Defense': ['ac'],
+  '+{{value}} to Attack Rating': ['att'],
+  '+{{value}}% Enhanced Damage': ['dmg%'],
+  '+{{value}} to Minimum Damage': ['dmg-min'],
+  '+{{value}} to Maximum Damage': ['dmg-max'],
+  '+{{value}} to Minimum Fire Damage': ['fire-min'],
+  '+{{value}} to Maximum Fire Damage': ['fire-max'],
+  '+{{value}} to Minimum Cold Damage': ['cold-min'],
+  '+{{value}} to Maximum Cold Damage': ['cold-max'],
+  '+{{value}} to Minimum Lightning Damage': ['ltng-min'],
+  '+{{value}} to Maximum Lightning Damage': ['ltng-max'],
+  '+{{value}} to All Resistances': ['res-all'],
+  'Fire Resist +{{value}}%': ['res-fire', 'res-all'],
+  'Cold Resist +{{value}}%': ['res-cold', 'res-all'],
+  'Lightning Resist +{{value}}%': ['res-ltng', 'res-all'],
+  'Poison Resist +{{value}}%': ['res-pois', 'res-all'],
+  '{{value}}% Extra Gold from Monsters': ['gold%'],
+  '{{value}}% Better Chance of Getting Magic Items': ['mag%'],
+  '+{{value}}% Faster Hit Recovery': ['balance1', 'balance2', 'balance3'],
+  '+{{value}}% Faster Run/Walk': ['move1', 'move2', 'move3'],
+  '+{{value}}% Increased Attack Speed': ['swing1'],
+};
+
+// Highest value the property can legitimately roll on the item; undefined when unknown (uniques, runewords, unmapped
+// properties). Sellers listing several copies type every roll into one field (23/24/25 Life becomes 232425), and a
+// cap filters that out exactly
+export function statCap(item: string | undefined, prop: string): number | undefined {
+  const caps = item === undefined ? undefined : STAT_CAPS[item];
+  const codes = PROP_CODES[prop] ?? (/^\+\{\{value\}\} to .+ \(\w+ Only\)$/.test(prop) ? ['skilltab'] : []);
+  if (!caps || !codes.some((c) => c in caps)) return undefined;
+  return codes.reduce((sum, c) => sum + (caps[c] ?? 0), 0);
+}
+
 // Traderie filters numbers by property id (prop_<id>Min / prop_<id>Max) but strings and bools by name
-// (prop_<name>=a,b), the same params its own search sidebar sends
-export function alertQuery(a: Pick<Alert, 'ladder' | 'mode' | 'conditions'>): string {
+// (prop_<name>=a,b), the same params its own search sidebar sends. A number without a max gets the stat's cap, so
+// listings with impossible values don't take up the page
+export function alertQuery(a: Pick<Alert, 'ladder' | 'mode' | 'conditions'> & { item?: string }): string {
   const q = new URLSearchParams({
     prop_Platform: 'PC',
     prop_Mode: a.mode === 'hc' ? 'hardcore' : 'softcore',
@@ -68,7 +113,8 @@ export function alertQuery(a: Pick<Alert, 'ladder' | 'mode' | 'conditions'>): st
   for (const c of a.conditions) {
     if (c.type === 'number') {
       if (c.min !== undefined) q.set(`prop_${c.id}Min`, String(c.min));
-      if (c.max !== undefined) q.set(`prop_${c.id}Max`, String(c.max));
+      const max = c.max ?? statCap(a.item, c.name);
+      if (max !== undefined) q.set(`prop_${c.id}Max`, String(max));
     } else {
       q.set(`prop_${c.name}`, c.type === 'string' ? c.values.join(',') : String(c.value));
     }
@@ -96,9 +142,27 @@ export function listingProps(l: RawListing): Record<string, PropValue | null> {
   return out;
 }
 
-function meets(c: Condition, have: PropValue | null | undefined): boolean {
+// Fallback for properties without a statCap: a value of several rolls typed together splits into equal-length,
+// ascending, close-together rolls and dwarfs the alert's min.
+// ponytail: heuristic; a legit roll that happens to read this way (e.g. Defense 2324 with min 200) is skipped
+export function looksConcatenated(n: number, min: number): boolean {
+  const s = String(n);
+  if (!Number.isInteger(n) || n < min * 10) return false;
+  for (let len = 1; len <= s.length / 2; len++) {
+    if (s.length % len) continue;
+    const parts = s.match(new RegExp(`.{${len}}`, 'g'))!;
+    if (parts.some((p) => p.length > 1 && p[0] === '0')) continue;
+    const nums = parts.map(Number);
+    if (nums.every((v, i) => i === 0 || v >= nums[i - 1]) && nums[nums.length - 1] - nums[0] <= nums[0] / 2) return true;
+  }
+  return false;
+}
+
+function meets(c: Condition, have: PropValue | null | undefined, item: string): boolean {
   if (c.type === 'number') {
-    return typeof have === 'number' && (c.min === undefined || have >= c.min) && (c.max === undefined || have <= c.max);
+    const max = c.max ?? statCap(item, c.name);
+    return typeof have === 'number' && (c.min === undefined || have >= c.min) && (max === undefined || have <= max)
+      && (max !== undefined || c.min === undefined || !looksConcatenated(have, c.min));
   }
   return c.type === 'string' ? c.values.includes(have as string) : have === c.value;
 }
@@ -110,7 +174,7 @@ export function matchAlert(a: Alert, l: RawListing, values: Map<string, number>)
   const props = listingProps(l);
   // Traderie's prop_Ladder=false filter also returns listings without a Ladder prop
   if (props.Ladder !== a.ladder || props.Mode !== (a.mode === 'hc' ? 'hardcore' : 'softcore')) return null;
-  if (!a.conditions.every((c) => meets(c, props[c.name]))) return null;
+  if (!a.conditions.every((c) => meets(c, props[c.name], a.item))) return null;
   const total = listingValue(l, values);
   const value = total === null ? null : l.stock ? total : total / (l.amount || 1);
   return value !== null && value <= a.max_value ? value : null;
