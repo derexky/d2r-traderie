@@ -59,45 +59,86 @@ export interface RawListing {
   properties?: { name?: string; property?: string; string?: string | null; number?: number | null; bool?: boolean | null }[];
 }
 
-// Traderie property → the game property codes (d2r-service affixes) whose rolls make it up; all resistances also
-// count toward each single one in case Traderie folds them together. Class skill tabs are matched by name below
-const PROP_CODES: Record<string, string[]> = {
-  '+{{value}} to Life': ['hp'],
-  '+{{value}} to Mana': ['mana'],
-  '+{{value}} to Mana after each Kill': ['mana-kill'],
-  '+{{value}} to Strength': ['str'],
-  '+{{value}} to Dexterity': ['dex'],
-  '+{{value}} to Energy': ['enr'],
-  '+{{value}} Defense': ['ac'],
-  '+{{value}} to Attack Rating': ['att'],
-  '+{{value}}% Enhanced Damage': ['dmg%'],
-  '+{{value}} to Minimum Damage': ['dmg-min'],
-  '+{{value}} to Maximum Damage': ['dmg-max'],
-  '+{{value}} to Minimum Fire Damage': ['fire-min'],
-  '+{{value}} to Maximum Fire Damage': ['fire-max'],
-  '+{{value}} to Minimum Cold Damage': ['cold-min'],
-  '+{{value}} to Maximum Cold Damage': ['cold-max'],
-  '+{{value}} to Minimum Lightning Damage': ['ltng-min'],
-  '+{{value}} to Maximum Lightning Damage': ['ltng-max'],
-  '+{{value}} to All Resistances': ['res-all'],
-  'Fire Resist +{{value}}%': ['res-fire', 'res-all'],
-  'Cold Resist +{{value}}%': ['res-cold', 'res-all'],
-  'Lightning Resist +{{value}}%': ['res-ltng', 'res-all'],
-  'Poison Resist +{{value}}%': ['res-pois', 'res-all'],
-  '{{value}}% Extra Gold from Monsters': ['gold%'],
-  '{{value}}% Better Chance of Getting Magic Items': ['mag%'],
-  '+{{value}}% Faster Hit Recovery': ['balance1', 'balance2', 'balance3'],
-  '+{{value}}% Faster Run/Walk': ['move1', 'move2', 'move3'],
-  '+{{value}}% Increased Attack Speed': ['swing1'],
+// Traderie property → the game stat (properties.txt) it shows, as STAT_CAPS keys them. A list is a stat set that
+// moves together (all resistances): it caps at the lowest of them. Skills are matched by name below
+export const PROP_STATS: Record<string, string | string[]> = {
+  '+{{value}} to Life': 'maxhp',
+  '+{{value}} to Mana': 'maxmana',
+  '+{{value}} Maximum Stamina': 'maxstamina',
+  '+{{value}} Life after each Kill': 'item_healafterkill',
+  '+{{value}} to Mana after each Kill': 'item_manaafterkill',
+  'Increase Maximum Life {{value}}%': 'item_maxhp_percent',
+  'Increase Maximum Mana {{value}}%': 'item_maxmana_percent',
+  'Replenish Life +{{value}}': 'hpregen',
+  'Regenerate Mana {{value}}%': 'manarecoverybonus',
+  '{{value}}% Life stolen per hit': 'lifedrainmindam',
+  '{{value}}% Mana stolen per hit': 'manadrainmindam',
+  '+{{value}} to Strength': 'strength',
+  '+{{value}} to Dexterity': 'dexterity',
+  '+{{value}} to Vitality': 'vitality',
+  '+{{value}} to Energy': 'energy',
+  '+{{value}} to all Attributes': ['strength', 'dexterity', 'vitality', 'energy'],
+  '+{{value}} to All Skills': 'item_allskills',
+  '+{{value}}% Enhanced Defense': 'item_armor_percent',
+  '+{{value}} to Attack Rating': 'tohit',
+  '{{value}}% Bonus to Attack Rating': 'item_tohit_percent',
+  '+{{value}}% Enhanced Damage': 'dmg%',
+  '+{{value}} to Minimum Damage': 'dmg-min',
+  '+{{value}} to Maximum Damage': 'dmg-max',
+  '+{{value}}% Damage to Undead': 'item_undeaddamage_percent',
+  '+{{value}}% Damage to Demons': 'item_demondamage_percent',
+  '+{{value}} to Minimum Fire Damage': 'firemindam',
+  '+{{value}} to Maximum Fire Damage': 'firemaxdam',
+  '+{{value}} to Minimum Cold Damage': 'coldmindam',
+  '+{{value}} to Maximum Cold Damage': 'coldmaxdam',
+  '+{{value}} to Minimum Lightning Damage': 'lightmindam',
+  '+{{value}} to Maximum Lightning Damage': 'lightmaxdam',
+  '+{{value}} to All Resistances': ['fireresist', 'coldresist', 'lightresist', 'poisonresist'],
+  'Fire Resist +{{value}}%': 'fireresist',
+  'Cold Resist +{{value}}%': 'coldresist',
+  'Lightning Resist +{{value}}%': 'lightresist',
+  'Poison Resist +{{value}}%': 'poisonresist',
+  'Magic Resist +{{value}}%': 'magicresist',
+  'Physical Damage Received Reduced by {{value}}%': 'damageresist',
+  'Damage Reduced by {{value}}': 'normal_damage_reduction',
+  'Magic Damage Reduced by {{value}}': 'magic_damage_reduction',
+  '+{{value}}% Damage Taken Goes To Mana': 'item_damagetomana',
+  'Attacker Takes Damage of {{value}}': 'item_attackertakesdamage',
+  '+{{value}}% to Fire Skill Damage': 'passive_fire_mastery',
+  '+{{value}}% to Cold Skill Damage': 'passive_cold_mastery',
+  '+{{value}}% to Lightning Skill Damage': 'passive_ltng_mastery',
+  '+{{value}}% to Poison Skill Damage': 'passive_pois_mastery',
+  '+{{value}}% to Magic Skill Damage': 'passive_mag_mastery',
+  '-{{value}}% to Enemy Fire Resistance': 'passive_fire_pierce',
+  '-{{value}}% to Enemy Cold Resistance': 'passive_cold_pierce',
+  '-{{value}}% to Enemy Lightning Resistance': 'passive_ltng_pierce',
+  '-{{value}}% to Enemy Poison Resistance': 'passive_pois_pierce',
+  '-{{value}}% to Enemy Magic Resistance': 'passive_mag_pierce',
+  '{{value}}% Extra Gold from Monsters': 'item_goldbonus',
+  '{{value}}% Better Chance of Getting Magic Items': 'item_magicbonus',
+  '+{{value}}% to Experience Gained': 'item_addexperience',
+  'Reduces all Vendor Prices {{value}}%': 'item_reducedprices',
+  '+{{value}} to Light Radius': 'item_lightradius',
+  '+{{value}}% Faster Hit Recovery': 'item_fastergethitrate',
+  '+{{value}}% Faster Run/Walk': 'item_fastermovevelocity',
+  '+{{value}}% Increased Attack Speed': 'item_fasterattackrate',
+  '+{{value}}% Faster Cast Rate': 'item_fastercastrate',
 };
 
-// Highest value the property can legitimately roll on the item; undefined when unknown (uniques, runewords, unmapped
-// properties)
+// Highest value the property can legitimately roll on the item; undefined when unknown (no game data for the item,
+// unmapped property, or a stat the item doesn't roll)
 export function statCap(item: string | undefined, prop: string): number | undefined {
   const caps = item === undefined ? undefined : STAT_CAPS[item];
-  const codes = PROP_CODES[prop] ?? (/^\+\{\{value\}\} to .+ \(\w+ Only\)$/.test(prop) ? ['skilltab'] : []);
-  if (!caps || !codes.some((c) => c in caps)) return undefined;
-  return codes.reduce((sum, c) => sum + (caps[c] ?? 0), 0);
+  if (!caps) return undefined;
+  if (/^\+\{\{value\}\} to \w+ Skill Levels$/.test(prop)) return caps.item_addclassskills;
+  // "+3 to Lightning Bolt (Amazon Only)" and "+4 to Lightning Skills (Amazon Only)" read alike: a single skill or a
+  // skill tab, so cap at both together
+  if (/^\+\{\{value\}\} to .+ \(\w+ Only\)$/.test(prop)) {
+    const both = ['item_addskill_tab', 'item_singleskill'].filter((s) => s in caps);
+    return both.length ? both.reduce((sum, s) => sum + caps[s], 0) : undefined;
+  }
+  const stats = [PROP_STATS[prop] ?? []].flat();
+  return stats.length && stats.every((s) => s in caps) ? Math.min(...stats.map((s) => caps[s])) : undefined;
 }
 
 // Traderie filters numbers by property id (prop_<id>Min / prop_<id>Max) but strings and bools by name
@@ -140,10 +181,11 @@ export function listingProps(l: RawListing): Record<string, PropValue | null> {
   return out;
 }
 
-// The rolls a value above the stat's cap was typed from (36/38/40 Life → 363840): the fewest parts, each 1..cap with
-// no leading zero, that spell it out; [n] when n fits the cap, undefined when no split does
+// The rolls a value longer than the stat's cap was typed from (36/38/40 Life → 363840): the fewest parts, each 1..cap
+// with no leading zero, that spell it out; undefined when no split does. A value no longer than the cap is one roll even
+// above it: the game tables miss superior bases, base mods and sockets (Fortitude 212% ED, Spirit 80 Cold Resist)
 export function splitRolls(n: number, cap: number): number[] | undefined {
-  if (n <= cap) return [n];
+  if (String(n).length <= String(cap).length) return [n];
   const s = String(n);
   if (!Number.isInteger(n)) return undefined;
   // best[i]: fewest rolls spelling s[0, i)

@@ -1,7 +1,8 @@
 // Run after a build: npm test
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Alert, RawListing, alertQuery, byRecipient, channelOf, concatenatedRolls, listingValue, matchAlert, propCatalog, splitRolls, statCap, summarizeProps } from './match.js';
+import { STAT_CAPS } from './stat-caps.js';
+import { Alert, RawListing, alertQuery, byRecipient, channelOf, PROP_STATS, concatenatedRolls, listingValue, matchAlert, propCatalog, splitRolls, statCap, summarizeProps } from './match.js';
 
 const listing = (prices: RawListing['prices'], props: [string, unknown][] = []): RawListing => ({
   id: 1,
@@ -138,11 +139,18 @@ test('splitRolls: fewest rolls within the cap', () => {
   assert.equal(splitRolls(4600, 45), undefined, 'a zero roll is impossible');
 });
 
+test('splitRolls: a value as long as the cap is one roll, since the game data misses some sources', () => {
+  // a superior base adds up to 15% to Fortitude's 200% Enhanced Damage
+  assert.deepEqual(splitRolls(212, 200), [212]);
+  // a paladin shield's own resistances on top of Spirit's 35
+  assert.deepEqual(splitRolls(80, 35), [80]);
+});
+
 test('statCap: legit ceiling from affixes; a listing of several copies matches when any of them does', () => {
   const LIFE = '+{{value}} to Life';
   assert.equal(statCap('Grand Charm', LIFE), 45);
   assert.equal(statCap('Grand Charm', '+{{value}} to Combat Skills (Paladin Only)'), 1);
-  assert.equal(statCap('Spirit', FCR), undefined, 'not an affix-only item');
+  assert.equal(statCap('No Such Item', LIFE), undefined);
   assert.equal(statCap('Grand Charm', 'Required Level {{value}}'), undefined, 'unmapped');
 
   const gc: Alert = { ...alert, item: 'Grand Charm', conditions: [{ id: 418, name: LIFE, type: 'number', min: 35 }] };
@@ -151,4 +159,37 @@ test('statCap: legit ceiling from affixes; a listing of several copies matches w
   assert.equal(matchAlert(gc, listing(vex, [[LIFE, 232425]]), values), null, '23/24/25: none reaches 35');
   assert.equal(matchAlert(gc, listing(vex, [[LIFE, 233640]]), values), 0.5, '23/36/40: two reach 35');
   assert.ok(decodeURIComponent(alertQuery(gc)).endsWith('prop_418Min=35'), 'no cap sent, or Traderie drops multi-copy listings');
+});
+
+test('statCap: uniques, sets and runewords from the game tables', () => {
+  assert.equal(statCap('Spirit', FCR), 35);
+  // Thul in a shield; the runeword itself has no cold resist
+  assert.equal(statCap('Spirit', 'Cold Resist +{{value}}%'), 35);
+  assert.equal(statCap('Annihilus', '+{{value}} to all Attributes'), 20);
+  assert.equal(statCap('Annihilus', '+{{value}} to All Resistances'), 20);
+  // all resistances counts toward each single one
+  assert.equal(statCap('Annihilus', 'Fire Resist +{{value}}%'), 20);
+  assert.equal(statCap('Annihilus', '+{{value}}% to Experience Gained'), 10);
+  assert.equal(statCap('Annihilus', '+{{value}} to All Resistances'.replace('All', 'all')), undefined, 'names are exact');
+  assert.equal(statCap("Aldur's Advance", '+{{value}} to Life'), 50, 'set item');
+  // Traderie shows the item's total defense, base included
+  assert.equal(statCap('Fortitude', '+{{value}} Defense'), undefined);
+});
+
+test('statCap: a "(Class Only)" name may be a skill tab or a single skill, so it caps at both together', () => {
+  // +4 Lightning Skills and +3 Lightning Bolt
+  assert.equal(statCap('Thunderstroke', '+{{value}} to Lightning Bolt (Amazon Only)'), 7);
+});
+
+test('PROP_STATS names only stats the game data has', () => {
+  const known = new Set(Object.values(STAT_CAPS).flatMap((caps) => Object.keys(caps)));
+  const missing = Object.values(PROP_STATS).flat().filter((stat) => !known.has(stat));
+  assert.deepEqual(missing, []);
+});
+
+test("statCap: Traderie's names for items the game names differently", () => {
+  assert.equal(statCap('Shako', '{{value}}% Better Chance of Getting Magic Items'), 50);
+  assert.equal(statCap('Stone of Jordan', '+{{value}} to All Skills'), 1);
+  assert.equal(statCap('WindForce', '+{{value}}% Enhanced Damage'), 250);
+  assert.equal(statCap("Ars Al'Diabolos", FCR), 25, 'the game strings misspell it Diablolos');
 });
