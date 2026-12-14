@@ -92,8 +92,7 @@ const PROP_CODES: Record<string, string[]> = {
 };
 
 // Highest value the property can legitimately roll on the item; undefined when unknown (uniques, runewords, unmapped
-// properties). Sellers listing several copies type every roll into one field (23/24/25 Life becomes 232425), and a
-// cap filters that out exactly
+// properties)
 export function statCap(item: string | undefined, prop: string): number | undefined {
   const caps = item === undefined ? undefined : STAT_CAPS[item];
   const codes = PROP_CODES[prop] ?? (/^\+\{\{value\}\} to .+ \(\w+ Only\)$/.test(prop) ? ['skilltab'] : []);
@@ -102,9 +101,9 @@ export function statCap(item: string | undefined, prop: string): number | undefi
 }
 
 // Traderie filters numbers by property id (prop_<id>Min / prop_<id>Max) but strings and bools by name
-// (prop_<name>=a,b), the same params its own search sidebar sends. A number without a max gets the stat's cap, so
-// listings with impossible values don't take up the page
-export function alertQuery(a: Pick<Alert, 'ladder' | 'mode' | 'conditions'> & { item?: string }): string {
+// (prop_<name>=a,b), the same params its own search sidebar sends. No max beyond the alert's own: a seller listing
+// several copies types every roll into one field (36/38/40 Life becomes 363840), and matchAlert splits those
+export function alertQuery(a: Pick<Alert, 'ladder' | 'mode' | 'conditions'>): string {
   const q = new URLSearchParams({
     prop_Platform: 'PC',
     prop_Mode: a.mode === 'hc' ? 'hardcore' : 'softcore',
@@ -113,8 +112,7 @@ export function alertQuery(a: Pick<Alert, 'ladder' | 'mode' | 'conditions'> & { 
   for (const c of a.conditions) {
     if (c.type === 'number') {
       if (c.min !== undefined) q.set(`prop_${c.id}Min`, String(c.min));
-      const max = c.max ?? statCap(a.item, c.name);
-      if (max !== undefined) q.set(`prop_${c.id}Max`, String(max));
+      if (c.max !== undefined) q.set(`prop_${c.id}Max`, String(c.max));
     } else {
       q.set(`prop_${c.name}`, c.type === 'string' ? c.values.join(',') : String(c.value));
     }
@@ -142,27 +140,47 @@ export function listingProps(l: RawListing): Record<string, PropValue | null> {
   return out;
 }
 
-// Fallback for properties without a statCap: a value of several rolls typed together splits into equal-length,
-// ascending, close-together rolls and dwarfs the alert's min.
-// ponytail: heuristic; a legit roll that happens to read this way (e.g. Defense 2324 with min 200) is skipped
-export function looksConcatenated(n: number, min: number): boolean {
+// The rolls a value above the stat's cap was typed from (36/38/40 Life → 363840): the fewest parts, each 1..cap with
+// no leading zero, that spell it out; [n] when n fits the cap, undefined when no split does
+export function splitRolls(n: number, cap: number): number[] | undefined {
+  if (n <= cap) return [n];
   const s = String(n);
-  if (!Number.isInteger(n) || n < min * 10) return false;
+  if (!Number.isInteger(n)) return undefined;
+  // best[i]: fewest rolls spelling s[0, i)
+  const best: (number[] | undefined)[] = [[]];
+  for (let i = 1; i <= s.length; i++) {
+    for (let j = Math.max(0, i - String(cap).length); j < i; j++) {
+      const v = Number(s.slice(j, i));
+      if (!best[j] || s[j] === '0' || v > cap || (best[i] && best[i]!.length <= best[j]!.length + 1)) continue;
+      best[i] = [...best[j]!, v];
+    }
+  }
+  return best[s.length];
+}
+
+// Fallback for properties without a statCap: a value that splits into equal-length, ascending, close-together rolls
+// and dwarfs the alert's min reads as several rolls typed together; undefined otherwise.
+// ponytail: heuristic; a legit roll that happens to read this way (e.g. Defense 2324 with min 200) is taken as rolls
+export function concatenatedRolls(n: number, min: number): number[] | undefined {
+  const s = String(n);
+  if (!Number.isInteger(n) || n < min * 10) return undefined;
   for (let len = 1; len <= s.length / 2; len++) {
     if (s.length % len) continue;
     const parts = s.match(new RegExp(`.{${len}}`, 'g'))!;
     if (parts.some((p) => p.length > 1 && p[0] === '0')) continue;
     const nums = parts.map(Number);
-    if (nums.every((v, i) => i === 0 || v >= nums[i - 1]) && nums[nums.length - 1] - nums[0] <= nums[0] / 2) return true;
+    if (nums.every((v, i) => i === 0 || v >= nums[i - 1]) && nums[nums.length - 1] - nums[0] <= nums[0] / 2) return nums;
   }
-  return false;
+  return undefined;
 }
 
+// A listing of several copies matches when any one of them does
 function meets(c: Condition, have: PropValue | null | undefined, item: string): boolean {
   if (c.type === 'number') {
-    const max = c.max ?? statCap(item, c.name);
-    return typeof have === 'number' && (c.min === undefined || have >= c.min) && (max === undefined || have <= max)
-      && (max !== undefined || c.min === undefined || !looksConcatenated(have, c.min));
+    if (typeof have !== 'number') return false;
+    const cap = statCap(item, c.name);
+    const rolls = cap !== undefined ? splitRolls(have, cap) : (c.min !== undefined && concatenatedRolls(have, c.min)) || [have];
+    return !!rolls?.some((r) => (c.min === undefined || r >= c.min) && (c.max === undefined || r <= c.max));
   }
   return c.type === 'string' ? c.values.includes(have as string) : have === c.value;
 }
