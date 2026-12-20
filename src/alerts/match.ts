@@ -41,6 +41,19 @@ export const recipientLabel = (to: string) =>
   channelOf(to) === 'discord' ? `discord webhook ${to.split('/')[5]}` : to;
 
 // One message per recipient, holding every hit of the alerts they receive
+export const RETRY_MS = 10 * 60_000;
+
+// Remembers when a hit first failed to push; true once it has kept failing for RETRY_MS, so the caller stops retrying it
+export function retryExpired(firstFailed: Map<string, number>, key: string, now: number): boolean {
+  const first = firstFailed.get(key) ?? now;
+  if (now - first < RETRY_MS) {
+    firstFailed.set(key, first);
+    return false;
+  }
+  firstFailed.delete(key);
+  return true;
+}
+
 export function byRecipient(hits: { to: string[]; text: string }[]): Map<string, string[]> {
   const out = new Map<string, string[]>();
   for (const h of hits) for (const to of h.to) out.set(to, [...(out.get(to) ?? []), h.text]);

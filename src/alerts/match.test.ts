@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { STAT_CAPS } from './stat-caps.js';
-import { Alert, RawListing, alertQuery, byRecipient, channelOf, PROP_STATS, concatenatedRolls, listingValue, matchAlert, propCatalog, splitRolls, statCap, summarizeProps } from './match.js';
+import { Alert, RawListing, RETRY_MS, alertQuery, byRecipient, channelOf, PROP_STATS, retryExpired, concatenatedRolls, listingValue, matchAlert, propCatalog, splitRolls, statCap, summarizeProps } from './match.js';
 
 const listing = (prices: RawListing['prices'], props: [string, unknown][] = []): RawListing => ({
   id: 1,
@@ -192,4 +192,12 @@ test("statCap: Traderie's names for items the game names differently", () => {
   assert.equal(statCap('Stone of Jordan', '+{{value}} to All Skills'), 1);
   assert.equal(statCap('WindForce', '+{{value}}% Enhanced Damage'), 250);
   assert.equal(statCap("Ars Al'Diabolos", FCR), 25, 'the game strings misspell it Diablolos');
+});
+
+test('retryExpired keeps retrying a failed push until RETRY_MS has passed since the first failure', () => {
+  const firstFailed = new Map<string, number>();
+  assert.equal(retryExpired(firstFailed, 'k', 1000), false);
+  assert.equal(retryExpired(firstFailed, 'k', 1000 + RETRY_MS - 1), false);
+  assert.equal(retryExpired(firstFailed, 'k', 1000 + RETRY_MS), true);
+  assert.equal(firstFailed.has('k'), false);
 });

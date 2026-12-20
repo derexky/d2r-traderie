@@ -4,7 +4,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { TraderieService } from '../traderie/traderie.service';
-import { Alert, PropDef, RawListing, SchemaProp, alertQuery, byRecipient, channelOf, listingProps, matchAlert, propCatalog, recipientLabel, summarizeProps } from './match';
+import { Alert, PropDef, RawListing, SchemaProp, alertQuery, byRecipient, channelOf, listingProps, matchAlert, propCatalog, recipientLabel, RETRY_MS, retryExpired, summarizeProps } from './match';
 
 export type NewAlert = Omit<Alert, 'id'>;
 
@@ -35,6 +35,8 @@ export class AlertsService implements OnModuleInit {
   private readonly log = new Logger(AlertsService.name);
   private db!: DatabaseSync;
   private running = false;
+  // ponytail: in memory, so a restart restarts the retry window; persist it if restarts become frequent
+  private readonly firstFailed = new Map<string, number>();
 
   constructor(private readonly traderie: TraderieService) {}
 
@@ -269,16 +271,28 @@ export class AlertsService implements OnModuleInit {
           this.log.error(`Push to ${recipientLabel(to)} failed: ${err.message}`);
         });
       }
-      // Only remember a hit for the recipients whose push went through, so a failed one is retried next run
+      // A failed push is retried next run, but only for RETRY_MS: a stale low price is not worth sending late
       const insert = this.db.prepare('INSERT OR IGNORE INTO alert_hits (alert_id, listing_id, recipient) VALUES (?, ?, ?)');
+      const now = Date.now();
       let sent = 0;
+      let dropped = 0;
       for (const h of hits) {
-        for (const to of h.to.filter((t) => !failed.has(t))) {
+        for (const to of h.to) {
+          const key = `${h.alert}|${h.listing}|${to}`;
+          if (failed.has(to)) {
+            if (!retryExpired(this.firstFailed, key, now)) continue;
+            dropped++;
+          } else {
+            this.firstFailed.delete(key);
+            sent++;
+          }
           insert.run(h.alert, h.listing, to);
-          sent++;
         }
       }
-      this.log.log(`Pushed ${sent} alert hit(s) to ${byRecipient(hits).size - failed.size} recipient(s)`);
+      // A hit that stopped matching (sold) while failing never comes back to be dropped
+      for (const [key, first] of this.firstFailed) if (now - first >= RETRY_MS) this.firstFailed.delete(key);
+      this.log.log(`Pushed ${sent} alert hit(s) to ${byRecipient(hits).size - failed.size} recipient(s)` +
+        (dropped ? `; gave up on ${dropped} still failing after ${RETRY_MS / 60_000} min` : ''));
     } catch (err) {
       this.log.error(`Alert check failed: ${(err as Error).message}`);
     } finally {
