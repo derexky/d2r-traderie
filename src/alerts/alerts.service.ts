@@ -4,7 +4,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { TraderieService } from '../traderie/traderie.service';
-import { Alert, PropDef, RawListing, SchemaProp, alertQuery, byRecipient, channelOf, listingProps, matchAlert, propCatalog, recipientLabel, RETRY_MS, retryExpired, summarizeProps } from './match';
+import { Alert, PropDef, RawListing, SchemaProp, alertQuery, byRecipient, channelOf, groupByQuery, listingProps, matchAlert, propCatalog, recipientLabel, RETRY_MS, retryExpired, summarizeProps } from './match';
 
 export type NewAlert = Omit<Alert, 'id'>;
 
@@ -246,9 +246,19 @@ export class AlertsService implements OnModuleInit {
       const fallback = process.env.LINE_ALERT_TO;
       const values = new Map(COMBOS.map((c) => [c, new Map<string, number>()]));
       for (const v of this.listValues()) values.get(v.combo)?.set(v.name, v.value);
-      for (const a of this.list()) {
+      const alerts = this.list();
+      const groups = groupByQuery(alerts);
+      const started = Date.now();
+      for (const group of groups) {
+        let res: { listings?: RawListing[] };
         try {
-          const res = await this.traderie.fetchItemListings(a.item_id, alertQuery(a), 'alerts') as { listings?: RawListing[] };
+          res = await this.traderie.fetchItemListings(group[0].item_id, alertQuery(group[0]), 'alerts') as { listings?: RawListing[] };
+        } catch (err) {
+          this.log.error(`Alert ${group.map((a) => `#${a.id}`).join(', ')} [${group[0].item}] failed: ${(err as Error).message}`);
+          await new Promise((r) => setTimeout(r, 3000));
+          continue;
+        }
+        for (const a of group) try {
           for (const l of res.listings ?? []) {
             const value = matchAlert(a, l, values.get(comboOf(a))!);
             if (value === null) continue;
@@ -263,6 +273,7 @@ export class AlertsService implements OnModuleInit {
         }
         await new Promise((r) => setTimeout(r, 3000));
       }
+      this.log.log(`Checked ${alerts.length} alert(s) in ${groups.length} quer(ies), ${Math.round((Date.now() - started) / 1000)}s`);
       if (!hits.length) return;
       const failed = new Set<string>();
       for (const [to, texts] of byRecipient(hits)) {

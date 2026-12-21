@@ -174,6 +174,16 @@ export function alertQuery(a: Pick<Alert, 'ladder' | 'mode' | 'conditions'>): st
   return q.toString().replace(/\+/g, '%20');
 }
 
+// Alerts with the same item and query get the same listings page, so each group needs one fetch
+export function groupByQuery<A extends Pick<Alert, 'item_id' | 'ladder' | 'mode' | 'conditions'>>(alerts: A[]): A[][] {
+  const groups = new Map<string, A[]>();
+  for (const a of alerts) {
+    const key = `${a.item_id}|${alertQuery(a)}`;
+    groups.set(key, [...groups.get(key) ?? [], a]);
+  }
+  return [...groups.values()];
+}
+
 // Cheapest price group's total value (different groups are alternatives the buyer picks from);
 // null when no group can be valued, i.e. every group asks for something missing from `values`
 export function listingValue(l: RawListing, values: Map<string, number>): number | null {

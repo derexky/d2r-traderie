@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { STAT_CAPS } from './stat-caps.js';
-import { Alert, RawListing, RETRY_MS, alertQuery, byRecipient, channelOf, PROP_STATS, retryExpired, concatenatedRolls, listingValue, matchAlert, propCatalog, splitRolls, statCap, summarizeProps } from './match.js';
+import { Alert, RawListing, RETRY_MS, alertQuery, byRecipient, channelOf, groupByQuery, PROP_STATS, retryExpired, concatenatedRolls, listingValue, matchAlert, propCatalog, splitRolls, statCap, summarizeProps } from './match.js';
 
 const listing = (prices: RawListing['prices'], props: [string, unknown][] = []): RawListing => ({
   id: 1,
@@ -52,6 +52,17 @@ test('alertQuery: numbers by id, strings and bools by name', () => {
   );
   // spaces must be %20, not +
   assert.ok(alertQuery(alert).includes('prop_Base%20Item'));
+});
+
+test('groupByQuery shares one fetch only when item and query are the same', () => {
+  const same = { ...alert, id: 2, max_value: 5, recipients: ['tg:1'] }; // only non-query fields differ
+  const otherItem = { ...alert, id: 3, item_id: 8 };
+  const otherMode = { ...alert, id: 4, mode: 'hc' as const };
+  const otherMin = { ...alert, id: 5, conditions: [{ id: 520, name: FCR, type: 'number' as const, min: 40 }] };
+  assert.deepEqual(
+    groupByQuery([alert, otherItem, same, otherMode, otherMin]).map((g) => g.map((a) => a.id)),
+    [[1, 2], [3], [4], [5]],
+  );
 });
 
 test('listingValue takes the cheapest group and multiplies quantity', () => {
